@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Figtree", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-paper: #f4f5f9;
+  --color-grid: #e6e9f2;
+  --color-ink: #1f1d45;
+  --color-muted: #666a89;
+  --color-line: #dcdfec;
+
+  --color-lemon: #ffe066;
+  --color-lemon-soft: #fff4c2;
+  --color-mint: #7fd8b5;
+  --color-mint-soft: #d7f6e8;
+  --color-mint-deep: #1d7556;
+  --color-rose: #ff9cb4;
+  --color-rose-soft: #ffe1e8;
+  --color-rose-deep: #b8315a;
+  --color-peri: #a5afff;
+  --color-peri-soft: #e4e7ff;
+  --color-peri-deep: #3d4ec9;
+  --color-pen: #d92d3a;
+}
+
+@layer base {
+  html { color-scheme: light; }
+  body {
+    @apply bg-paper font-sans text-ink antialiased;
+    background-image:
+      linear-gradient(var(--color-grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--color-grid) 1px, transparent 1px);
+    background-size: 28px 28px;
+    background-attachment: fixed;
+  }
+  h1, h2, h3 { @apply font-display tracking-tight; }
+  :focus-visible { outline: 2px solid var(--color-peri-deep); outline-offset: 2px; border-radius: 6px; }
+  ::selection { background: var(--color-lemon); }
+}
+
+@layer components {
+  .marker-fill { border-radius: 4px 999px 999px 6px; mix-blend-mode: multiply; transition: width 500ms cubic-bezier(.2,.8,.2,1); }
+  .tnum { font-variant-numeric: tabular-nums; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
