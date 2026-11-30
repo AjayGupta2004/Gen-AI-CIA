@@ -29,7 +29,7 @@ describe('public endpoints', () => {
     const doc: any = await (await get('/api/openapi.json')).json();
     expect(doc.openapi).toBe('3.1.0');
     const paths = Object.keys(doc.paths);
-    for (const p of ['/api/v1/tasks', '/api/v1/tasks/{id}', '/api/v1/plans/generate', '/api/v1/ai/summarize', '/api/v1/webhooks', '/api/v1/api-keys', '/api/v1/analytics/overview', '/api/v1/courses/{id}/standing']) {
+    for (const p of ['/api/v1/tasks', '/api/v1/tasks/{id}', '/api/v1/plans/generate', '/api/v1/ai/summarize', '/api/v1/webhooks', '/api/v1/api-keys', '/api/v1/analytics/overview', '/api/v1/courses/{id}/standing', '/api/v1/plans/coverage', '/api/v1/ai/setup/syllabus', '/api/v1/ai/topics', '/api/v1/courses/{id}/topics/bulk']) {
       expect(paths).toContain(p);
     }
     expect(doc.components.securitySchemes.bearerAuth.scheme).toBe('bearer');
@@ -76,6 +76,13 @@ describe('error handling', () => {
     const res = await get('/api/v1/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{bad' });
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ error: { code: 'invalid_json' } });
+  });
+
+  it('accepts large syllabus uploads only on the PDF routes', async () => {
+    const big = JSON.stringify({ file_base64: 'A'.repeat(1_500_000) });
+    const headers = { 'Content-Type': 'application/json' };
+    expect((await get('/api/v1/ai/topics', { method: 'POST', headers, body: big })).status).toBe(401); // parsed, then rejected for missing credentials
+    expect((await get('/api/v1/tasks', { method: 'POST', headers, body: big })).status).toBe(413);
   });
 
   it('answers CORS preflight for API consumers', async () => {

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { resourceRouter, type ResourceConfig } from './resource';
 import { Errors, must } from '../lib/errors';
+import { emitEvent } from '../lib/webhooks';
 
 const uuid = z.string().uuid();
 const ts = z.string().datetime({ offset: true });
@@ -24,10 +25,10 @@ const configs: ResourceConfig[] = [
   {
     path: 'topics', table: 'course_topics', tag: 'Academics', group: 'courses', filters: ['course_id', 'status'], fk: { course_id: 'courses' },
     schema: z.object({
-      course_id: uuid, title: z.string().min(1).max(160),
+      course_id: uuid, title: z.string().min(1).max(160), module: z.string().max(160).nullish(),
       status: z.enum(['not_started', 'learning', 'revising', 'mastered']).default('not_started'),
       confidence: z.number().int().min(1).max(5).default(3), position: z.number().int().min(0).max(100000).default(0),
-      last_studied_at: ts.nullish(),
+      est_minutes: z.number().int().min(5).max(1200).nullish(), last_studied_at: ts.nullish(),
     }),
   },
   {
@@ -56,6 +57,8 @@ const configs: ResourceConfig[] = [
       priority: z.enum(['low', 'medium', 'high']).default('medium'),
       status: z.enum(['todo', 'in_progress', 'done']).default('todo'),
       due_at: ts.nullish(), estimated_minutes: z.number().int().min(5).max(2400).nullish(),
+      exam_type: z.enum(['internal', 'mid_sem', 'end_sem', 'practical', 'other']).nullish(),
+      covers_modules: z.array(z.string().min(1).max(160)).max(30).default([]),
     }),
     prepareCreate: (b) => ({ ...b, completed_at: b.status === 'done' ? new Date().toISOString() : null }),
     prepareUpdate: (patch, prev) => {
@@ -89,7 +92,26 @@ const configs: ResourceConfig[] = [
     schema: z.object({ course_id: uuid.nullish(), title: z.string().min(1).max(160), content: z.string().max(20000).default('') }),
   },
   {
-    path: 'plan-items', table: 'plan_items', tag: 'Planner', group: 'planner', filters: ['plan_id', 'status', 'course_id'], range: { column: 'start_at' },
+    path: 'plan-items', table: 'plan_items', tag: 'Planner', group: 'planner', filters: ['plan_id', 'status', 'course_id', 'topic_id'], range: { column: 'start_at' },
+    // Ticking a session off logs the study time (streak, analytics) and moves the topic forward; un-ticking undoes it.
+    async afterUpdate(req, prev, next) {
+      if (prev.status === next.status) return;
+      const uid = req.auth.userId;
+      if (next.status === 'done') {
+        const minutes = Math.min(720, Math.max(1, Math.round((Date.parse(next.end_at) - Date.parse(next.start_at)) / 60_000)));
+        const s = await req.db.from('study_sessions').insert({ user_id: uid, course_id: next.course_id, topic_id: next.topic_id, task_id: next.task_id, started_at: next.start_at, duration_minutes: minutes, source: 'plan' }).select('*').single();
+        if (!s.error && s.data) {
+          await req.db.from('plan_items').update({ session_id: s.data.id }).eq('id', next.id).eq('user_id', uid);
+          await emitEvent(uid, 'session.logged', s.data);
+        }
+        if (next.topic_id) {
+          await req.db.from('course_topics').update({ last_studied_at: new Date().toISOString() }).eq('id', next.topic_id).eq('user_id', uid);
+          await req.db.from('course_topics').update({ status: 'learning' }).eq('id', next.topic_id).eq('user_id', uid).eq('status', 'not_started');
+        }
+      } else if (prev.status === 'done' && prev.session_id) {
+        await req.db.from('study_sessions').delete().eq('id', prev.session_id).eq('user_id', uid);
+      }
+    },
     fk: { plan_id: 'study_plans', course_id: 'courses', topic_id: 'course_topics', task_id: 'tasks' },
     schema: z.object({
       plan_id: uuid, course_id: uuid.nullish(), topic_id: uuid.nullish(), task_id: uuid.nullish(), title: z.string().min(1).max(160),

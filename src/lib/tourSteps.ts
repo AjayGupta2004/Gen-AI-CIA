@@ -13,7 +13,7 @@ export interface TourStep {
 export const TOUR_STEPS: TourStep[] = [
   {
     id: 'welcome', path: '/', title: 'Welcome to Study Planner',
-    body: 'A one-minute tour of the screens you will use every day. New here? The AI can ask you a few questions and set everything up for you. You can skip at any time and replay this later from the sidebar.',
+    body: 'A one-minute tour of the screens you will use every day. New here? The AI can ask how many subjects you have, read your syllabus PDF, ask your exam dates, and build your whole study plan. You can skip at any time and replay this later from the sidebar.',
     next: 'Start the tour',
   },
   {
@@ -34,11 +34,11 @@ export const TOUR_STEPS: TourStep[] = [
   },
   {
     id: 'availability', path: '/planner', target: ['planner-availability'], title: '3. Say when you can study',
-    body: 'Add the weekly hours you are free. The planner only schedules inside these windows, so every plan stays realistic.',
+    body: 'Add the weekly hours you are free. The planner only schedules inside these windows, every week until your exams, so every plan stays realistic.',
   },
   {
     id: 'generate', path: '/planner', target: ['planner-generate'], title: '4. Generate your plan',
-    body: 'Pick Gemini for an AI-written schedule or Rule-based for an instant one. Your plan appears day by day below. Tick sessions off as you finish them.',
+    body: 'Choose your session length (30, 45, 60, 90 minutes or your own), then generate. Every subject is covered topic by topic, in syllabus order, before its exam. Tick sessions off as you finish them: your study time and topic progress update by themselves.',
   },
   {
     id: 'timer', path: '/planner', target: ['planner-timer'], prefer: 'right', title: '5. Focus and log your time',

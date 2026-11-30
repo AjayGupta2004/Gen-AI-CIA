@@ -25,17 +25,23 @@ async function assertQuota(userId: string) {
 }
 
 /** Direct call to the Gemini REST API (generateContent). The API key never leaves the server. */
-async function callGemini(o: { system: string; turns: Turn[]; json: boolean; temperature: number; maxTokens: number }): Promise<RawResult> {
+export interface InlineFile { mime: string; data: string } // data is base64
+
+async function callGemini(o: { system: string; turns: Turn[]; json: boolean; temperature: number; maxTokens: number; files?: InlineFile[]; timeoutMs?: number }): Promise<RawResult> {
   const started = Date.now();
   let res: Response;
   try {
     res = await fetch(`${ENDPOINT}/${encodeURIComponent(env.GEMINI_MODEL)}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
-      signal: AbortSignal.timeout(env.GEMINI_TIMEOUT_MS),
+      signal: AbortSignal.timeout(o.timeoutMs ?? env.GEMINI_TIMEOUT_MS),
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: o.system }] },
-        contents: o.turns.map((t) => ({ role: t.role, parts: [{ text: t.text }] })),
+        contents: o.turns.map((t, i) => ({
+          role: t.role,
+          // Files (a syllabus PDF) travel with the first message.
+          parts: [...(i === 0 ? (o.files ?? []).map((f) => ({ inline_data: { mime_type: f.mime, data: f.data } })) : []), { text: t.text }],
+        })),
         generationConfig: {
           temperature: o.temperature,
           maxOutputTokens: o.maxTokens,
@@ -79,7 +85,7 @@ const stripFences = (t: string) => t.trim().replace(/^```(?:json)?\s*/i, '').rep
 
 export async function generateJson<T>(
   userId: string, kind: string,
-  args: { system: string; prompt: string; temperature?: number; maxTokens?: number; keepOutput?: boolean },
+  args: { system: string; prompt: string; temperature?: number; maxTokens?: number; keepOutput?: boolean; files?: InlineFile[]; timeoutMs?: number },
   schema: ZodType<T, ZodTypeDef, any>,
 ): Promise<T> {
   await assertQuota(userId);
@@ -87,7 +93,7 @@ export async function generateJson<T>(
     let raw: RawResult | undefined;
     try {
       raw = await callGemini({
-        system: args.system, json: true, temperature: args.temperature ?? 0.4, maxTokens: args.maxTokens ?? 4096,
+        system: args.system, json: true, temperature: args.temperature ?? 0.4, maxTokens: args.maxTokens ?? 4096, files: args.files, timeoutMs: args.timeoutMs,
         turns: [{ role: 'user', text: attempt === 0 ? args.prompt : `${args.prompt}\n\nYour previous reply was not valid for the required JSON shape. Reply with ONLY the JSON object.` }],
       });
       const data = schema.parse(JSON.parse(stripFences(raw.text)));

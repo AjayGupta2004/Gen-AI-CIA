@@ -1,19 +1,24 @@
 export interface Course { id: string; term_id: string | null; code: string | null; name: string; credits: number; color: string; target_grade_pct: number; created_at: string }
-export interface Topic { id: string; course_id: string; title: string; status: 'not_started' | 'learning' | 'revising' | 'mastered'; confidence: number; position: number }
+export interface Topic { id: string; course_id: string; title: string; module?: string | null; est_minutes?: number | null; status: 'not_started' | 'learning' | 'revising' | 'mastered'; confidence: number; position: number }
 export interface Task {
   id: string; course_id: string | null; title: string; description: string | null; kind: string; priority: 'low' | 'medium' | 'high';
   status: 'todo' | 'in_progress' | 'done'; due_at: string | null; estimated_minutes: number | null; completed_at: string | null;
+  exam_type?: 'internal' | 'mid_sem' | 'end_sem' | 'practical' | 'other' | null; covers_modules?: string[];
 }
 export interface Component { id: string; course_id?: string; name: string; weight_pct: number; max_score: number; kind: string; score?: number | null; pct?: number | null }
 export interface Grade { id: string; component_id: string; score: number }
 export interface Session { id: string; course_id: string | null; topic_id: string | null; started_at: string; duration_minutes: number; source: string }
 export interface Slot { id: string; weekday: number; start_minute: number; end_minute: number }
 export interface PlanItem { id: string; plan_id: string; course_id: string | null; topic_id: string | null; task_id: string | null; title: string; start_at: string; end_at: string; status: 'planned' | 'done' | 'skipped'; reason: string | null }
-export interface Plan { id: string; start_date: string; end_date: string; status: string; source: 'ai' | 'fallback'; summary: string | null; items: PlanItem[] }
+export interface Plan { id: string; start_date: string; end_date: string; status: string; source: 'ai' | 'fallback'; summary: string | null; items_count?: number }
+export interface Coverage {
+  course_id: string; name: string; color: string; topics_total: number; topics_mastered: number; topics_planned: number; topics_done: number;
+  planned_minutes: number; next_exam: { id: string; title: string; due_at: string; exam_type: string | null } | null; fits: boolean;
+}
 export interface Note { id: string; course_id: string | null; title: string; content: string; created_at: string }
 export interface QuizQuestion { question: string; options: string[]; answer_index: number; explanation: string }
 export interface Quiz { id: string; course_id: string | null; title: string; questions: QuizQuestion[]; created_at: string }
-export interface Profile { id: string; full_name: string | null; timezone: string; daily_goal_minutes: number; email: string | null }
+export interface Profile { id: string; full_name: string | null; timezone: string; daily_goal_minutes: number; session_minutes: number; break_minutes: number; email: string | null }
 
 export type StandingStatus = 'no_data' | 'secured' | 'on_track' | 'at_risk' | 'unreachable' | 'final_met' | 'final_missed';
 export interface Standing {

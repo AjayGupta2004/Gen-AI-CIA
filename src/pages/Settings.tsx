@@ -11,8 +11,8 @@ import CalendarCard from './settings/CalendarCard';
 
 function ProfileCard() {
   const profile = useOne<Profile>('/me');
-  const [f, setF] = useState({ name: '', tz: 'Asia/Kolkata', goal: '120' });
-  useEffect(() => { if (profile.data) setF({ name: profile.data.full_name ?? '', tz: profile.data.timezone, goal: String(profile.data.daily_goal_minutes) }); }, [profile.data]);
+  const [f, setF] = useState({ name: '', tz: 'Asia/Kolkata', goal: '120', sess: '50', brk: '10' });
+  useEffect(() => { if (profile.data) setF({ name: profile.data.full_name ?? '', tz: profile.data.timezone, goal: String(profile.data.daily_goal_minutes), sess: String(profile.data.session_minutes ?? 50), brk: String(profile.data.break_minutes ?? 10) }); }, [profile.data]);
   const save = useAction((b: object) => api.patch('/me', b), { success: 'Profile saved' });
   const zones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [f.tz];
   const zoneList = zones.includes(f.tz) ? zones : [f.tz, ...zones];
@@ -21,9 +21,11 @@ function ProfileCard() {
     <Card>
       <SectionTitle>Profile</SectionTitle>
       <QueryState isLoading={profile.isLoading} error={profile.error}>
-        <form className="grid gap-4 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); save.mutate({ full_name: f.name.trim() || null, timezone: f.tz, daily_goal_minutes: Number(f.goal) }); }}>
+        <form className="grid gap-4 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); save.mutate({ full_name: f.name.trim() || null, timezone: f.tz, daily_goal_minutes: Number(f.goal), session_minutes: Number(f.sess), break_minutes: Number(f.brk) }); }}>
           <Field label="Name">{(id) => <Input id={id} maxLength={80} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />}</Field>
           <Field label="Daily focus goal (minutes)">{(id) => <Input id={id} type="number" min={15} max={960} required value={f.goal} onChange={(e) => setF({ ...f, goal: e.target.value })} />}</Field>
+          <Field label="Study session length (minutes)" hint="Used by the planner and the focus timer. Any value from 15 to 180.">{(id) => <Input id={id} type="number" min={15} max={180} required value={f.sess} onChange={(e) => setF({ ...f, sess: e.target.value })} />}</Field>
+          <Field label="Break between sessions (minutes)">{(id) => <Input id={id} type="number" min={0} max={60} required value={f.brk} onChange={(e) => setF({ ...f, brk: e.target.value })} />}</Field>
           <div className="sm:col-span-2"><Field label="Time zone" hint="Availability and plans use this zone.">{(id) => <Select id={id} value={f.tz} onChange={(e) => setF({ ...f, tz: e.target.value })}>{zoneList.map((z) => <option key={z} value={z}>{z}</option>)}</Select>}</Field></div>
           <div><Button type="submit" loading={save.isPending}>Save profile</Button></div>
         </form>

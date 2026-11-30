@@ -22,6 +22,8 @@ export interface ResourceConfig {
   validate?: (req: Request, body: Row, prev?: Row) => Promise<void> | void;
   prepareCreate?: (body: Row) => Row;
   prepareUpdate?: (patch: Row, prev: Row) => Row;
+  /** Side effects that must stay consistent with other features, run after a successful update. */
+  afterUpdate?: (req: Request, prev: Row, next: Row) => Promise<void>;
   events?: { created?: WebhookEvent; updated?: (prev: Row, next: Row) => WebhookEvent | null; deleted?: WebhookEvent };
 }
 
@@ -131,6 +133,7 @@ export function resourceRouter(cfg: ResourceConfig): Router {
       if (error) throw fromPg(error);
       const evt = cfg.events?.updated?.(prev, data);
       if (evt) await emitEvent(req.auth.userId, evt, data);
+      await cfg.afterUpdate?.(req, prev, data);
       res.json({ data });
     });
     doc({ method: 'patch', path: `${base}/:id`, tag: cfg.tag, summary: `Update one of ${cfg.path}`, scope: `${cfg.group}:write`, body: updateSchema, response: z.object({ data: row }) });

@@ -13,6 +13,8 @@ const patch = z.object({
   full_name: z.string().max(80).nullable(),
   timezone: z.string().refine(isValidTimeZone, 'Unknown IANA time zone, for example Asia/Kolkata'),
   daily_goal_minutes: z.number().int().min(15).max(960),
+  session_minutes: z.number().int().min(15).max(180),
+  break_minutes: z.number().int().min(0).max(60),
 }).partial().strict();
 
 me.get('/', requireScope('courses:read'), async (req, res) => {

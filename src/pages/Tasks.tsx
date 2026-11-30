@@ -3,14 +3,14 @@ import { addDays } from 'date-fns';
 import { Check, Plus, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAction, useList } from '../lib/hooks';
-import { dueLabel, toLocalInput } from '../lib/format';
+import { EXAM_TYPE_LABEL, dueLabel, toLocalInput } from '../lib/format';
 import type { Course, Task } from '../lib/types';
 import { Badge, Button, Card, Empty, Field, IconButton, Input, Modal, PageHeader, QueryState, Segmented, Select, Textarea } from '../components/ui';
 
 const KINDS = ['assignment', 'exam', 'lab', 'quiz', 'project', 'other'];
 
 function TaskForm({ courses, onDone }: { courses: Course[]; onDone: () => void }) {
-  const [f, setF] = useState({ title: '', course_id: '', kind: 'assignment', priority: 'medium', due: toLocalInput(addDays(new Date(), 3)), minutes: '', description: '' });
+  const [f, setF] = useState({ title: '', course_id: '', kind: 'assignment', priority: 'medium', due: toLocalInput(addDays(new Date(), 3)), minutes: '', description: '', exam_type: 'end_sem', covers: '' });
   const create = useAction((body: object) => api.post('/tasks', body), { success: 'Task added', onSuccess: onDone });
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const submit = (e: FormEvent) => {
@@ -18,6 +18,8 @@ function TaskForm({ courses, onDone }: { courses: Course[]; onDone: () => void }
     create.mutate({
       title: f.title.trim(), course_id: f.course_id || null, kind: f.kind, priority: f.priority,
       due_at: f.due ? new Date(f.due).toISOString() : null, estimated_minutes: f.minutes ? Number(f.minutes) : null, description: f.description.trim() || null,
+      exam_type: f.kind === 'exam' ? f.exam_type : null,
+      covers_modules: f.kind === 'exam' ? f.covers.split(',').map((x) => x.trim()).filter(Boolean) : [],
     });
   };
   return (
@@ -29,6 +31,12 @@ function TaskForm({ courses, onDone }: { courses: Course[]; onDone: () => void }
         <Field label="Due">{(id) => <Input id={id} type="datetime-local" value={f.due} onChange={set('due')} />}</Field>
         <Field label="Priority">{(id) => <Select id={id} value={f.priority} onChange={set('priority')}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></Select>}</Field>
       </div>
+      {f.kind === 'exam' && (
+        <div className="grid grid-cols-2 gap-3 rounded-xl bg-rose-soft/50 p-3">
+          <Field label="Exam type">{(id) => <Select id={id} value={f.exam_type} onChange={set('exam_type')}><option value="internal">Internal / CIA</option><option value="mid_sem">Mid-sem</option><option value="end_sem">End-sem</option><option value="practical">Practical</option><option value="other">Other</option></Select>}</Field>
+          <Field label="Modules covered" hint="Numbers or names, separated by commas. Empty means the whole syllabus.">{(id) => <Input id={id} value={f.covers} onChange={set('covers')} placeholder="1, 2" />}</Field>
+        </div>
+      )}
       <Field label="Estimated minutes" hint="Helps the planner reserve enough time.">{(id) => <Input id={id} type="number" min={5} max={2400} value={f.minutes} onChange={set('minutes')} />}</Field>
       <Field label="Notes">{(id) => <Textarea id={id} maxLength={2000} value={f.description} onChange={set('description')} className="min-h-20" />}</Field>
       <Button type="submit" loading={create.isPending} className="w-full">Add task</Button>
@@ -87,7 +95,7 @@ export default function Tasks() {
                             <p className={`truncate font-medium ${t.status === 'done' ? 'text-muted line-through' : ''}`}>{t.title}</p>
                             <p className={`text-xs ${due.overdue && t.status !== 'done' ? 'font-semibold text-rose-deep' : 'text-muted'}`}>{due.text}{c ? ` · ${c.name}` : ''}</p>
                           </div>
-                          <Badge tone={t.kind === 'exam' ? 'rose' : 'gray'}>{t.kind}</Badge>
+                          <Badge tone={t.kind === 'exam' ? 'rose' : 'gray'}>{t.kind === 'exam' && t.exam_type ? EXAM_TYPE_LABEL[t.exam_type] : t.kind}</Badge>
                           {t.priority === 'high' && t.status !== 'done' && <Badge tone="lemon">High</Badge>}
                           <IconButton label={`Delete ${t.title}`} onClick={() => remove.mutate(t.id)}><Trash2 className="size-4" /></IconButton>
                         </li>

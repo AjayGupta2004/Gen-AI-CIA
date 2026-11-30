@@ -155,7 +155,7 @@ export function buildOverview(d: OverviewRows & { nowMs: number }): Overview {
 export async function fetchOverviewRows(db: SupabaseClient, userId: string, nowMs: number): Promise<OverviewRows> {
   const since = new Date(nowMs - 30 * DAY).toISOString();
   const [profile, courses, topics, components, grades, tasks, sessions] = await Promise.all([
-    db.from('profiles').select('id,full_name,timezone,daily_goal_minutes').eq('id', userId).maybeSingle(),
+    db.from('profiles').select('id,full_name,timezone,daily_goal_minutes,session_minutes,break_minutes').eq('id', userId).maybeSingle(),
     db.from('courses').select('id,code,name,color,credits,target_grade_pct').eq('user_id', userId),
     db.from('course_topics').select('course_id,status,confidence').eq('user_id', userId),
     db.from('assessment_components').select('id,course_id,name,weight_pct,max_score').eq('user_id', userId),

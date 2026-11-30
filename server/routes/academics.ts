@@ -37,6 +37,27 @@ doc({ method: 'get', path: '/courses/:id/standing', tag: 'Grades', scope: 'grade
   summary: 'Current standing for a course',
   description: 'Weighted result so far, the best and worst possible final percentage, and the average needed on the remaining assessments to reach the course target.' });
 
+const bulkBody = z.object({
+  topics: z.array(z.object({ title: z.string().min(1).max(160), module: z.string().max(160).nullish(), est_minutes: z.number().int().min(5).max(1200).nullish() })).min(1).max(400),
+}).strict();
+
+academics.post('/courses/:id/topics/bulk', requireScope('courses:write'), async (req, res) => {
+  const { topics } = bulkBody.parse(req.body);
+  const id = uuid.parse(req.params.id);
+  const uid = req.auth.userId;
+  must(await req.db.from('courses').select('id').eq('id', id).eq('user_id', uid).maybeSingle());
+  const existing = await req.db.from('course_topics').select('title,position').eq('course_id', id).eq('user_id', uid);
+  check(existing);
+  const have = new Set((existing.data ?? []).map((t) => String(t.title).toLowerCase()));
+  let position = Math.max(-1, ...(existing.data ?? []).map((t) => Number(t.position))) + 1;
+  const rows = topics.filter((t) => { const k = t.title.toLowerCase(); if (have.has(k)) return false; have.add(k); return true; })
+    .map((t) => ({ user_id: uid, course_id: id, title: t.title, module: t.module ?? null, est_minutes: t.est_minutes ?? null, status: 'not_started', confidence: 3, position: position++ }));
+  for (let i = 0; i < rows.length; i += 200) check(await req.db.from('course_topics').insert(rows.slice(i, i + 200)));
+  res.status(201).json({ data: { created: rows.length, skipped_duplicates: topics.length - rows.length } });
+});
+doc({ method: 'post', path: '/courses/:id/topics/bulk', tag: 'Academics', scope: 'courses:write', body: bulkBody, status: 201,
+  summary: 'Add many syllabus topics at once', description: 'Appends topics (with optional module and time estimate) after the existing ones. Topics whose title already exists in the course are skipped.' });
+
 const whatIfBody = z.object({
   scores: z.array(z.object({ component_id: uuid, score: z.number().min(0).max(10000) })).min(1).max(50),
 }).strict();

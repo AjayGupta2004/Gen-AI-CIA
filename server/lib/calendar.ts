@@ -102,7 +102,7 @@ export async function syncUser(userId: string, maxOps = 120): Promise<SyncResult
     const [tasks, items, links] = await Promise.all([
       admin.from('tasks').select('id,title,kind,due_at,estimated_minutes,description').eq('user_id', userId).neq('status', 'done')
         .gte('due_at', new Date(now - 86_400_000).toISOString()).lte('due_at', new Date(now + 120 * 86_400_000).toISOString()),
-      admin.from('plan_items').select('id,title,start_at,end_at,reason').eq('user_id', userId).eq('status', 'planned').gte('end_at', new Date(now).toISOString()),
+      admin.from('plan_items').select('id,title,start_at,end_at,reason').eq('user_id', userId).eq('status', 'planned').gte('end_at', new Date(now).toISOString()).lte('end_at', new Date(now + 14 * 86_400_000).toISOString()),
       admin.from('calendar_event_links').select('*').eq('user_id', userId),
     ]);
     check(tasks); check(items); check(links);

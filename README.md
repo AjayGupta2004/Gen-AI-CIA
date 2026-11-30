@@ -21,11 +21,14 @@ Built for *Gen AI Applications (BTIN337), CIA-P*.
 
 - **Courses and topics** with a confidence rating per topic.
 - **Weighted grades**: CIA/exam components, current standing, best and worst final result, and the average needed on the remaining work to hit your target. "What if?" simulator and a 10-point GPA projection (edit `DEFAULT_SCALE` in `server/lib/gpa.ts` to match your university).
-- **Planner**: weekly availability, a Gemini-generated study plan that the server validates (inside your free time, no overlaps, before deadlines) with a deterministic fallback if the AI is down or its answer does not fit; focus timer that logs sessions.
+- **Syllabus-aware planner**: upload a syllabus PDF and Gemini reads each subject's modules and topics in order. Add exam dates, exam types (internal/CIA, mid-sem, end-sem, practical) and the modules each exam covers. The planner then schedules every subject topic by topic, in syllabus order, only inside your weekly availability, so each exam's syllabus is finished before its date, with revision sessions right before each exam. Short topics share a study session; sessions are as long as you choose (30, 45, 60, 90 minutes or any value from 15 to 180) with your own break length. Gemini sets the emphasis between subjects and explains the strategy; the schedule itself comes from a deterministic engine, so coverage never depends on the AI. A coverage panel shows how many topics are scheduled before each exam, and the plan is browsable week by week.
+- **Everything stays connected**: ticking a planned session logs the study time (streak, analytics, calendar) and moves the topic to "learning"; un-ticking undoes it. Exams are tasks with a type and covered modules, so they also appear on the dashboard, in Google Calendar and in webhooks.
+- **AI Setup interview**: asks how many subjects and their names, takes the syllabus PDF, then asks exam dates and types, credits and targets, grading weights and marks, assignments, free time, session length and daily goal, and builds everything (including the full plan). Manual setup stays available.
 - **AI Studio**: coach chat that sees your data, note summaries with flashcards, quizzes with scoring, weekly progress report (cached 6 hours), per-user daily AI quota.
 - **Analytics**: study time per day and course, streak, topic mastery, result vs target, risk detection.
 - **Google Calendar**: one-way push of deadlines, exams and planned sessions into a dedicated calendar (least-privilege scope; tokens encrypted at rest).
 - **Public API, API keys, webhooks** managed from Settings.
+- **Guided tour and setup checklist**: a first-run spotlight tour over the real screens (replay from the sidebar) and a self-ticking "Getting started" checklist on the dashboard.
 - Installable PWA, keyboard and screen-reader friendly, light theme.
 
 ## Architecture
@@ -41,7 +44,7 @@ Supabase pg_cron ─▶ /api/internal/cron/* (webhook retries, calendar sync, ri
 api/index.ts            Vercel entry, exports the Express app
 server/                 Express app: routes, middleware, libs (pure logic is unit tested)
 src/                    React app (Vite, Tailwind v4, TanStack Query, Recharts)
-supabase/migrations     Schema, composite ownership foreign keys, RLS
+supabase/migrations     Schema, composite ownership foreign keys, RLS, indexes, syllabus support
 supabase/cron.sql       Scheduled jobs (run once after deploy)
 tests/                  Vitest: grade maths, scheduler, crypto, SSRF guard, API smoke tests
 ```
@@ -56,9 +59,9 @@ cp .env.example .env.local
 npm run gen:secrets        # paste API_KEY_PEPPER, TOKEN_ENCRYPTION_KEY, CRON_SECRET into .env.local
 ```
 
-1. **Supabase**: create a project. In *Project Settings > API* copy the URL, anon key and service-role key into `.env.local` (`SUPABASE_*` and the two `VITE_SUPABASE_*` values). Run `supabase/migrations/0001_init.sql` in the SQL editor.
+1. **Supabase**: create a project. In *Project Settings > API* copy the URL, anon key and service-role key into `.env.local` (`SUPABASE_*` and the two `VITE_SUPABASE_*` values). Run the files in `supabase/migrations/` in the SQL editor, in order: `0001_init.sql`, `0002_perf.sql`, then `0003_syllabus.sql` (modules, exam types, session length). On an existing database, run only the ones you have not run yet.
 2. **Auth**: *Authentication > Providers*: email is on by default. For Google sign-in enable the Google provider and paste a Google OAuth client ID and secret. Under *URL Configuration* add `http://localhost:5173` and your Vercel URL to the redirect list.
-3. **Gemini**: create a key in Google AI Studio and set `GEMINI_API_KEY`. `GEMINI_MODEL` defaults to `gemini-2.5-flash`; check AI Studio for the current free-tier model and limits.
+3. **Gemini**: create a key in Google AI Studio and set `GEMINI_API_KEY`. `GEMINI_MODEL` defaults to `gemini-3.5-flash-lite` (Gemini 2.5 models are being shut down). Check AI Studio for the models your key can use, and raise `GEMINI_TIMEOUT_MS` if a model is slow.
 4. `npm run dev` then open http://localhost:5173 (API docs at http://localhost:3001/docs).
 
 Optional: `UPSTASH_REDIS_REST_URL/TOKEN` (shared rate limiting; falls back to in-memory) and `GOOGLE_CLIENT_ID/SECRET` (calendar sync).
@@ -137,6 +140,9 @@ Events: `task.created`, `task.completed`, `session.logged`, `grade.added`, `plan
 | `npm run build` | Production build of the React app |
 
 ## Known limitations
+
+- Syllabus PDFs are limited to about 3 MB (Vercel's request limit). Reading a large PDF with Gemini can take up to a minute, so `vercel.json` allows 60 seconds per function and `GEMINI_TIMEOUT_MS` should be 60000. Check your Vercel plan's current limit.
+- The planner places sessions only inside your weekly availability. If a subject's topics do not fit before its exam, it says so (and shows it in the coverage panel) instead of hiding it.
 
 - Calendar sync is one-way (app to Google). Edits made in Google Calendar are overwritten on the next sync.
 - DNS rebinding between webhook validation and delivery is mitigated by validating at both points, not by pinning the resolved IP.

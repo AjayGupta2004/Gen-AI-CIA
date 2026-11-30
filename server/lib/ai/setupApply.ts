@@ -7,8 +7,8 @@ import { resolveDue, toMin, type Draft } from './setupLogic';
 const COLORS = ['#A5AFFF', '#7FD8B5', '#FF9CB4', '#FFE066', '#FFB86B', '#8ED1FC'];
 
 export interface SetupSummary {
-  courses_created: number; courses_reused: number; topics: number; components: number; grades: number;
-  tasks: number; availability_slots: number; daily_goal_set: boolean;
+  courses_created: number; courses_reused: number; topics: number; modules: number; components: number; grades: number;
+  exams: number; tasks: number; availability_slots: number; daily_goal_set: boolean; session_set: boolean;
 }
 
 /**
@@ -19,7 +19,7 @@ export async function applySetup(db: SupabaseClient, uid: string, draft: Draft):
   const made = { courses: [] as string[], topics: [] as string[], components: [] as string[], grades: [] as string[], tasks: [] as string[], slots: [] as string[] };
   const taskEvents: unknown[] = [];
   const gradeEvents: unknown[] = [];
-  const summary: SetupSummary = { courses_created: 0, courses_reused: 0, topics: 0, components: 0, grades: 0, tasks: 0, availability_slots: 0, daily_goal_set: false };
+  const summary: SetupSummary = { courses_created: 0, courses_reused: 0, topics: 0, modules: 0, components: 0, grades: 0, exams: 0, tasks: 0, availability_slots: 0, daily_goal_set: false, session_set: false };
 
   try {
     const profile = await db.from('profiles').select('timezone').eq('id', uid).maybeSingle();
@@ -48,6 +48,7 @@ export async function applySetup(db: SupabaseClient, uid: string, draft: Draft):
       courseId.set(key, id);
 
       const haveTopics = new Set<string>();
+      let topicCount = 0;
       const haveComps = new Set<string>();
       if (!isNew) {
         const [t, k] = await Promise.all([
@@ -56,16 +57,18 @@ export async function applySetup(db: SupabaseClient, uid: string, draft: Draft):
         ]);
         check(t); check(k);
         (t.data ?? []).forEach((x) => haveTopics.add(String(x.title).toLowerCase()));
+        topicCount = (t.data ?? []).length;
         (k.data ?? []).forEach((x) => haveComps.add(String(x.name).toLowerCase()));
       }
 
       const topicRows = c.topics.filter((t) => !haveTopics.has(t.title.toLowerCase()))
-        .map((t, pos) => ({ user_id: uid, course_id: id!, title: t.title, status: 'not_started', confidence: t.confidence, position: pos }));
+        .map((t, pos) => ({ user_id: uid, course_id: id!, title: t.title, module: t.module ?? null, est_minutes: t.est_minutes ?? null, status: 'not_started', confidence: t.confidence, position: topicCount + pos }));
       if (topicRows.length) {
         const r = await db.from('course_topics').insert(topicRows).select('id');
         if (r.error) throw fromPg(r.error);
         made.topics.push(...(r.data ?? []).map((x) => x.id as string));
         summary.topics += topicRows.length;
+        summary.modules += new Set(topicRows.map((t) => t.module ?? '')).size;
       }
 
       const compRows = c.components.filter((k) => !haveComps.has(k.name.toLowerCase()))
@@ -108,6 +111,27 @@ export async function applySetup(db: SupabaseClient, uid: string, draft: Draft):
       }
     }
 
+    if (draft.exams.length) {
+      const have = await db.from('tasks').select('title').eq('user_id', uid).eq('kind', 'exam').limit(500);
+      check(have);
+      const titles = new Set((have.data ?? []).map((t) => String(t.title).toLowerCase()));
+      const rows = draft.exams.flatMap((e) => {
+        const title = e.title.toLowerCase().includes(e.course.toLowerCase()) ? e.title : `${e.course} ${e.title}`;
+        if (titles.has(title.toLowerCase())) return [];
+        return [{
+          user_id: uid, title, kind: 'exam', exam_type: e.exam_type, covers_modules: e.covers, priority: 'high', status: 'todo',
+          course_id: courseId.get(e.course.trim().toLowerCase()) ?? null, due_at: resolveDue(e.date, e.time ?? '09:00', tz),
+        }];
+      });
+      if (rows.length) {
+        const r = await db.from('tasks').insert(rows).select('*');
+        if (r.error) throw fromPg(r.error);
+        made.tasks.push(...(r.data ?? []).map((x) => x.id as string));
+        taskEvents.push(...(r.data ?? []));
+        summary.exams = rows.length;
+      }
+    }
+
     if (draft.availability.length) {
       const have = await db.from('availability_slots').select('weekday,start_minute,end_minute').eq('user_id', uid);
       check(have);
@@ -123,10 +147,13 @@ export async function applySetup(db: SupabaseClient, uid: string, draft: Draft):
       }
     }
 
-    if (draft.daily_goal_minutes != null) {
-      const r = await db.from('profiles').update({ daily_goal_minutes: draft.daily_goal_minutes }).eq('id', uid);
-      check(r);
-      summary.daily_goal_set = true;
+    const prefs: Record<string, number> = {};
+    if (draft.daily_goal_minutes != null) prefs.daily_goal_minutes = draft.daily_goal_minutes;
+    if (draft.session_minutes != null) { prefs.session_minutes = draft.session_minutes; prefs.break_minutes = draft.break_minutes ?? 10; }
+    if (Object.keys(prefs).length) {
+      check(await db.from('profiles').update(prefs).eq('id', uid));
+      summary.daily_goal_set = draft.daily_goal_minutes != null;
+      summary.session_set = draft.session_minutes != null;
     }
   } catch (err) {
     // Undo everything this run created, children first.

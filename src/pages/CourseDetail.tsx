@@ -1,88 +1,149 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowLeft, FileUp, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAction, useList, useOne } from '../lib/hooks';
 import type { Component, Course, Grade, Standing, Topic } from '../lib/types';
-import { Badge, Button, Card, Empty, Field, IconButton, Input, Marker, Modal, PageHeader, PenCircle, QueryState, Segmented, Select, Textarea } from '../components/ui';
+import { Badge, Button, Card, Empty, Field, IconButton, Input, Marker, Modal, PageHeader, PenCircle, QueryState, Segmented, Select, Textarea, useToast } from '../components/ui';
+import { pdfToBase64 } from '../lib/format';
 import { StandingBadge, standingSentence } from '../components/Standing';
 import { CourseForm } from './Courses';
 
 interface StandingPayload { course: Course; standing: Standing; grade: { points: number; letter: string } | null; components: Component[] }
 
-const STATUSES: Array<{ value: Topic['status']; label: string }> = [
-  { value: 'not_started', label: 'Not started' }, { value: 'learning', label: 'Learning' }, { value: 'revising', label: 'Revising' }, { value: 'mastered', label: 'Mastered' },
-];
+interface ImportModule { title: string; topics: Array<{ title: string; minutes: number | null }> }
 
-function AiTopics({ courseId, open, onClose }: { courseId: string; open: boolean; onClose: () => void }) {
+/** Reads a syllabus (PDF or pasted text) into modules and topics, lets the student untick anything, then adds them in one request. */
+function ImportSyllabus({ courseId, open, onClose }: { courseId: string; open: boolean; onClose: () => void }) {
   const [text, setText] = useState('');
-  const [found, setFound] = useState<string[] | null>(null);
+  const [fileName, setFileName] = useState('');
+  const [pdf, setPdf] = useState('');
+  const [modules, setModules] = useState<ImportModule[] | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const close = () => { setFound(null); setText(''); setPicked(new Set()); onClose(); };
-  const suggest = useAction(() => api.post<{ topics: string[] }>('/ai/topics', { course_id: courseId, ...(text.trim() ? { text } : {}) }),
-    { onSuccess: (r) => { setFound(r.data.topics); setPicked(new Set(r.data.topics)); } });
-  const add = useAction(async () => { for (const t of picked) await api.post('/topics', { course_id: courseId, title: t }); }, { success: 'Topics added', onSuccess: close });
-  const toggle = (t: string) => setPicked((s) => { const n = new Set(s); if (n.has(t)) n.delete(t); else n.add(t); return n; });
+  const { toast } = useToast();
+  const close = () => { setText(''); setFileName(''); setPdf(''); setModules(null); setPicked(new Set()); onClose(); };
+
+  const extract = useAction(
+    () => api.post<{ modules: ImportModule[] }>('/ai/topics', { course_id: courseId, ...(pdf ? { file_base64: pdf } : text.trim() ? { text } : {}) }),
+    { onSuccess: (r) => { setModules(r.data.modules); setPicked(new Set(r.data.modules.flatMap((m, mi) => m.topics.map((_, ti) => `${mi}|${ti}`)))); } },
+  );
+  const chosen = (modules ?? []).flatMap((m, mi) => m.topics.filter((_, ti) => picked.has(`${mi}|${ti}`)).map((t) => ({ title: t.title, module: m.title, est_minutes: t.minutes })));
+  const add = useAction(() => api.post(`/courses/${courseId}/topics/bulk`, { topics: chosen }), { success: 'Syllabus added', onSuccess: close });
+  const toggle = (k: string) => setPicked((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const toggleModule = (mi: number, on: boolean) => setPicked((s) => { const n = new Set(s); modules![mi]!.topics.forEach((_, ti) => (on ? n.add(`${mi}|${ti}`) : n.delete(`${mi}|${ti}`))); return n; });
+
+  async function onFile(file?: File) {
+    if (!file) return;
+    try { setPdf(await pdfToBase64(file)); setFileName(file.name); setText(''); } catch (e) { toast(e instanceof Error ? e.message : 'Could not read the file', 'error'); }
+  }
 
   return (
-    <Modal open={open} onClose={close} title="Suggest topics with AI" wide>
-      {found === null ? (
-        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); suggest.mutate(undefined); }}>
-          <Field label="Paste your syllabus (optional)" hint="Leave it empty and the AI lists the standard topics for this course.">
-            {(id) => <Textarea id={id} rows={8} maxLength={20000} value={text} onChange={(e) => setText(e.target.value)} placeholder="Unit 1: ...  Unit 2: ..." />}
+    <Modal open={open} onClose={close} title="Import syllabus" wide>
+      {modules === null ? (
+        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); extract.mutate(undefined); }}>
+          <div>
+            <p className="mb-1.5 text-sm font-medium">Syllabus PDF</p>
+            <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-ink/30 bg-paper px-4 py-4 text-sm hover:bg-peri-soft">
+              <FileUp className="size-5 text-peri-deep" aria-hidden />
+              <span className="flex-1">{fileName || 'Choose a PDF (up to 3 MB). The AI reads the modules and topics in order.'}</span>
+              <input type="file" accept="application/pdf,.pdf" className="sr-only" onChange={(e) => void onFile(e.target.files?.[0])} />
+            </label>
+          </div>
+          <Field label="Or paste the syllabus text" hint="Leave both empty to get the standard topics for this course.">
+            {(id) => <Textarea id={id} rows={6} maxLength={20000} value={text} disabled={Boolean(pdf)} onChange={(e) => setText(e.target.value)} placeholder="Module 1: ...  Module 2: ..." />}
           </Field>
-          <Button type="submit" loading={suggest.isPending}><Sparkles className="size-4" />Suggest topics</Button>
+          <div className="flex items-center gap-3">
+            <Button type="submit" loading={extract.isPending}><Sparkles className="size-4" />Read syllabus</Button>
+            {extract.isPending && <span className="text-sm text-muted">Reading your syllabus. This can take up to a minute.</span>}
+          </div>
         </form>
-      ) : found.length === 0 ? (
-        <div className="space-y-3"><p className="text-sm text-muted">No new topics found. Everything suggested is already in your list.</p><Button variant="soft" onClick={close}>Close</Button></div>
+      ) : modules.length === 0 ? (
+        <div className="space-y-3"><p className="text-sm text-muted">Nothing new found. Everything in that syllabus is already in your topic list.</p><Button variant="soft" onClick={() => setModules(null)}>Try another</Button></div>
       ) : (
         <div className="space-y-4">
-          <p className="text-sm text-muted">Untick any you do not want, then add the rest.</p>
-          <ul className="grid gap-1.5 sm:grid-cols-2">
-            {found.map((t) => <li key={t}><label className="flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-paper"><input type="checkbox" className="mt-0.5" checked={picked.has(t)} onChange={() => toggle(t)} />{t}</label></li>)}
+          <p className="text-sm text-muted">Untick anything that is not right. Modules keep their syllabus order, and the planner follows it.</p>
+          <ul className="space-y-4">
+            {modules.map((m, mi) => {
+              const all = m.topics.every((_, ti) => picked.has(`${mi}|${ti}`));
+              return (
+                <li key={mi} className="rounded-xl border border-line p-3">
+                  <label className="flex cursor-pointer items-center gap-2 font-semibold"><input type="checkbox" checked={all} onChange={(e) => toggleModule(mi, e.target.checked)} />{m.title}<span className="text-xs font-normal text-muted">{m.topics.length} topics</span></label>
+                  <ul className="mt-2 grid gap-1 pl-6 sm:grid-cols-2">
+                    {m.topics.map((t, ti) => <li key={ti}><label className="flex cursor-pointer items-start gap-2 rounded px-1 py-0.5 text-sm hover:bg-paper"><input type="checkbox" className="mt-0.5" checked={picked.has(`${mi}|${ti}`)} onChange={() => toggle(`${mi}|${ti}`)} />{t.title}{t.minutes ? <span className="text-xs text-muted"> · {t.minutes} min</span> : null}</label></li>)}
+                  </ul>
+                </li>
+              );
+            })}
           </ul>
-          <div className="flex gap-2"><Button loading={add.isPending} disabled={picked.size === 0} onClick={() => add.mutate(undefined)}>Add {picked.size} topics</Button><Button variant="ghost" onClick={() => setFound(null)}>Back</Button></div>
+          <div className="flex gap-2"><Button loading={add.isPending} disabled={chosen.length === 0} onClick={() => add.mutate(undefined)}>Add {chosen.length} topics</Button><Button variant="ghost" onClick={() => setModules(null)}>Back</Button></div>
         </div>
       )}
     </Modal>
   );
 }
 
+const STATUSES: Array<{ value: Topic['status']; label: string }> = [
+  { value: 'not_started', label: 'Not started' }, { value: 'learning', label: 'Learning' }, { value: 'revising', label: 'Revising' }, { value: 'mastered', label: 'Mastered' },
+];
+
 function Topics({ courseId, color }: { courseId: string; color: string }) {
   const topics = useList<Topic>('topics', { course_id: courseId });
   const [title, setTitle] = useState('');
-  const add = useAction((t: string) => api.post('/topics', { course_id: courseId, title: t }), { onSuccess: () => setTitle('') });
+  const [module, setModule] = useState('');
+  const [importOpen, setImportOpen] = useState(false);
+  const list = useMemo(() => (topics.data ?? []).slice().sort((a, b) => a.position - b.position || a.title.localeCompare(b.title)), [topics.data]);
+  const nextPosition = list.reduce((m, t) => Math.max(m, t.position), -1) + 1;
+  const add = useAction((t: string) => api.post('/topics', { course_id: courseId, title: t, module: module.trim() || null, position: nextPosition }), { onSuccess: () => setTitle('') });
   const update = useAction(({ id, ...patch }: { id: string } & Partial<Topic>) => api.patch(`/topics/${id}`, patch));
   const remove = useAction((id: string) => api.del(`/topics/${id}`));
-  const list = (topics.data ?? []).slice().sort((a, b) => a.position - b.position || a.title.localeCompare(b.title));
+  const groups = useMemo(() => {
+    const m = new Map<string, Topic[]>();
+    for (const t of list) { const k = t.module ?? ''; (m.get(k) ?? m.set(k, []).get(k)!).push(t); }
+    return [...m];
+  }, [list]);
   const mastered = list.length ? (list.filter((t) => t.status === 'mastered').length / list.length) * 100 : 0;
-  const [aiOpen, setAiOpen] = useState(false);
 
   return (
     <Card>
-      <form onSubmit={(e: FormEvent) => { e.preventDefault(); if (title.trim()) add.mutate(title.trim()); }} className="mb-4 flex gap-2">
-        <Input aria-label="New topic" placeholder="Add a syllabus topic, e.g. Dynamic programming" value={title} maxLength={160} onChange={(e) => setTitle(e.target.value)} />
+      <form onSubmit={(e: FormEvent) => { e.preventDefault(); if (title.trim()) add.mutate(title.trim()); }} className="mb-4 flex flex-wrap gap-2">
+        <Input aria-label="New topic" className="min-w-52 flex-1" placeholder="Add a topic, e.g. Dynamic programming" value={title} maxLength={160} onChange={(e) => setTitle(e.target.value)} />
+        <Input aria-label="Module" className="w-44" placeholder="Module (optional)" value={module} maxLength={160} onChange={(e) => setModule(e.target.value)} />
         <Button type="submit" loading={add.isPending}><Plus className="size-4" />Add</Button>
-        <Button type="button" variant="marker" onClick={() => setAiOpen(true)}><Sparkles className="size-4" />Suggest with AI</Button>
+        <Button type="button" variant="marker" onClick={() => setImportOpen(true)}><FileUp className="size-4" />Import syllabus</Button>
       </form>
-      <AiTopics courseId={courseId} open={aiOpen} onClose={() => setAiOpen(false)} />
+      <ImportSyllabus courseId={courseId} open={importOpen} onClose={() => setImportOpen(false)} />
       {list.length > 0 && <div className="mb-4"><div className="mb-1 flex justify-between text-xs text-muted"><span>Mastered</span><span className="tnum">{Math.round(mastered)}%</span></div><Marker value={mastered} color={color} label="Topics mastered" /></div>}
       <QueryState isLoading={topics.isLoading} error={topics.error}>
-        {list.length === 0 ? <Empty title="No topics yet" body="Break the syllabus into topics. The planner uses your confidence in each to decide what to study next." /> : (
-          <ul className="divide-y divide-line">
-            {list.map((t) => (
-              <li key={t.id} className="flex flex-wrap items-center gap-3 py-3">
-                <p className="min-w-40 flex-1 font-medium">{t.title}</p>
-                <Select aria-label={`Status of ${t.title}`} className="w-36" value={t.status} onChange={(e) => update.mutate({ id: t.id, status: e.target.value as Topic['status'] })}>
-                  {STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-                </Select>
-                <Select aria-label={`Confidence in ${t.title}`} className="w-32" value={t.confidence} onChange={(e) => update.mutate({ id: t.id, confidence: Number(e.target.value) })}>
-                  {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>Confidence {n}/5</option>)}
-                </Select>
-                <IconButton label={`Delete ${t.title}`} onClick={() => remove.mutate(t.id)}><Trash2 className="size-4" /></IconButton>
-              </li>
-            ))}
-          </ul>
+        {list.length === 0 ? <Empty title="No topics yet" body="Import the syllabus PDF, or add topics by hand. The planner schedules them in order, before your exams." /> : (
+          <div className="space-y-5">
+            {groups.map(([mod, items]) => {
+              const done = items.filter((t) => t.status === 'mastered').length;
+              return (
+                <section key={mod || 'none'} aria-label={mod || 'Topics'}>
+                  {(groups.length > 1 || mod) && (
+                    <div className="mb-1 flex items-center justify-between gap-3">
+                      <h3 className="font-display text-base font-bold">{mod || 'Other topics'}</h3>
+                      <span className="tnum text-xs text-muted">{done}/{items.length} mastered</span>
+                    </div>
+                  )}
+                  <ul className="divide-y divide-line">
+                    {items.map((t) => (
+                      <li key={t.id} className="flex flex-wrap items-center gap-3 py-3">
+                        <div className="min-w-40 flex-1"><p className="font-medium">{t.title}</p>{t.est_minutes ? <p className="text-xs text-muted">about {t.est_minutes} min</p> : null}</div>
+                        <Select aria-label={`Status of ${t.title}`} className="w-36" value={t.status} onChange={(e) => update.mutate({ id: t.id, status: e.target.value as Topic['status'] })}>
+                          {STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                        </Select>
+                        <Select aria-label={`Confidence in ${t.title}`} className="w-32" value={t.confidence} onChange={(e) => update.mutate({ id: t.id, confidence: Number(e.target.value) })}>
+                          {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>Confidence {n}/5</option>)}
+                        </Select>
+                        <IconButton label={`Delete ${t.title}`} onClick={() => remove.mutate(t.id)}><Trash2 className="size-4" /></IconButton>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
+          </div>
         )}
       </QueryState>
     </Card>
